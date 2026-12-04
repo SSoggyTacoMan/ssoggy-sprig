@@ -72,7 +72,7 @@ test('rebuy resets session stats and retains career stats', () => {
   const {run} = setup();
   run(`SessionStats.totalWagered = 100; SessionStats.handsPlayed = 10;
     CareerStats.handsWon = 3; CareerStats.handsLost = 7; CareerStats.peakCash = 600;
-    CareerStats.playTimeSec = 120; UIState.state = 'bust'; handleInput('j');`);
+    CareerStats.playTimeSec = 120; goBust(true); handleInput('j');`);
   assert.equal(run('UIState.state'), 'lobby');
   assert.equal(run('PlayerState.bank'), 150);
   assert.equal(run('SessionStats.totalWagered'), 0);
