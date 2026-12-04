@@ -1976,12 +1976,11 @@ function randInt(min, max) { return Math.floor(Math.random() * (max - min + 1)) 
 function randJackpot() { return randInt(450, 850);
 }
 function resetJackpot() { PlayerState.jackpot = randJackpot(); }
-function feedJackpotByBet(gameState, amount, isNewHand = true) {
+// `feedJackpotByBet` only feeds the jackpot and tracks total wagered.
+// `recordCompletedHand` is the single source of truth for `handsPlayed` / `gameCounts`,
+// so a bet is never counted as both a stake AND a completed hand.
+function feedJackpotByBet(gameState, amount) {
   SessionStats.totalWagered += amount;
-  if (isNewHand) {
-    SessionStats.handsPlayed++;
-    if (SessionStats.gameCounts[gameState] !== undefined) SessionStats.gameCounts[gameState]++;
-  }
   if (gameState === "slot") PlayerState.jackpot += Math.max(3, Math.floor(amount * 0.12));
   else if (gameState === "wheel") PlayerState.jackpot += Math.max(2, Math.floor(amount * 0.08));
   else if (gameState === "card" || gameState === "blackjack") PlayerState.jackpot += Math.max(1, Math.floor(amount * 0.05));
@@ -2669,18 +2668,19 @@ function drawRouletteSpin() {
 function drawRouletteResult() {
   prepScreen(false);
   const good = rouMsg.includes("WIN");
+  const push = rouMsg.startsWith("PUSH");
   txtC("ROULETTE", 1, color`3`);
   drawRouletteWheel(4, 2, false);
   
   if (good) {
     sprs([[2, 2, spark], [2, 3, spark], [7, 2, spark], [7, 3, spark]]);
-  } else {
+  } else if (!push) {
     sprs([[2, 2, skull], [2, 3, skull], [7, 2, skull], [7, 3, skull]]);
   }
   
   const resCol = rouColor === "RED" ? color`3` : rouColor === "BLACK" ? color`2` : color`4`; // NOSONAR
   txtC(rouResultLabel(rouResult) + " " + rouColor, 9, resCol);
-  txtC(rouMsg, 11, good ? color`6` : color`3`);
+  txtC(rouMsg, 11, good ? color`6` : push ? color`7` : color`3`);
   txt("J AGAIN", 0, 14, color`7`);
   txtR("K BACK", 14, color`9`);
 }
@@ -3009,7 +3009,7 @@ function pressure() {
   return PlayerState.lastStake / before;
 }
 // eslint-disable-next-line sonarjs/cognitive-complexity
-function spendStake(decreaseDeadline = true, isNewHand = true) { // NOSONAR
+function spendStake(decreaseDeadline = true) { // NOSONAR
   const selectedStake = stakes[stakeIndex];
   let s = selectedStakeCost();
   if (s === undefined || s <= 0) return 0;
@@ -3036,7 +3036,7 @@ function spendStake(decreaseDeadline = true, isNewHand = true) { // NOSONAR
   }
   
   PlayerState.bank -= s;
-  feedJackpotByBet(UIState.state, s, isNewHand);
+  feedJackpotByBet(UIState.state, s);
   
   PlayerState.lastStake = s;
   PlayerState.lastStakeAllIn = selectedStake === "ALL";
@@ -3248,11 +3248,11 @@ function scoreSlot() { // NOSONAR
     if (prSym === cherry || prSym === lemon) {
       const rate = prSym === cherry ? 0.5 : 0.85;
       const refund = Math.floor(PlayerState.lastStake * rate) * sharkMult();
-      payWin(refund, moneyText("PAIR", refund), false, true, refund > PlayerState.lastStake ? "win" : refund < PlayerState.lastStake ? "loss" : "push");
+      payWin(refund, moneyText("PAIR", refund), false, true);
       return;
     } else {
       const refund = Math.floor(PlayerState.lastStake * 0.5) * sharkMult();
-      payWin(refund, moneyText("CLOSE!", refund), false, true, refund > PlayerState.lastStake ? "win" : refund < PlayerState.lastStake ? "loss" : "push");
+      payWin(refund, moneyText("CLOSE!", refund), false, true);
       return;
     }
   }
@@ -3582,13 +3582,6 @@ function recordPayout(amount, stake) {
 function payWin(amount, text, big, feedJackpot = true) {
   PlayerState.bank += amount;
   recordPayout(amount, PlayerState.lastStake);
-=======
-function payWin(amount, text, big, feedJackpot = true, outcome = "win") {
-  PlayerState.bank += amount;
-  if (amount > SessionStats.biggestPayout) SessionStats.biggestPayout = amount;
-  if (outcome === "win" && amount > PlayerState.lastStake) CareerStats.handsWon++;
-  else if (outcome === "loss") CareerStats.handsLost++;
->>>>>>> 91099d1b (fix: correct casino hand and bust statistics and hide conflicting roulette auto controls)
   if (feedJackpot) {
     feedJackpotByWin(amount, big);
   }
@@ -3734,15 +3727,11 @@ function bjResolve() { // NOSONAR
           r1.res === "PUSH" ? "PUSH 0" : "LOST " + fmt(PlayerState.lastStake); // NOSONAR
   }
   
-  recordPayout(totalPayout, PlayerState.lastStake + (bjActive2 ? bjSplitStake : 0));
+  if (totalPayout > SessionStats.biggestPayout) SessionStats.biggestPayout = totalPayout;
   if (totalPayout > 0) {
     PlayerState.bank += totalPayout;
   }
   
-  const totalStake = PlayerState.lastStake + (bjActive2 ? bjSplitStake : 0);
-  if (totalPayout > totalStake) CareerStats.handsWon++;
-  else CareerStats.handsLost++;
-
   if (totalWon > 0) {
     PlayerState.jackpot += Math.max(1, Math.floor(totalWon * 0.03));
     PlayerState.heat += 1; clampHeat();
@@ -3822,7 +3811,7 @@ function bjSplit() {
   if (!canCover(PlayerState.lastStake)) return;
   PlayerState.bank -= PlayerState.lastStake;
   bjSplitStake = PlayerState.lastStake;
-  feedJackpotByBet(UIState.state, PlayerState.lastStake, false);
+  feedJackpotByBet(UIState.state, PlayerState.lastStake);
   
   bjPlayer2 = [bjPlayer.pop()];
   bjActive2 = true;
@@ -3859,7 +3848,7 @@ function bjDoubleDown() {
   if (currentHand.length !== 2) return;
   if (!canCover(stakeAmount)) return;
   PlayerState.bank -= stakeAmount;
-  feedJackpotByBet(UIState.state, stakeAmount, false);
+  feedJackpotByBet(UIState.state, stakeAmount);
   if (bjCurrentHand === 1) {
     PlayerState.lastStake *= 2;
   } else {
@@ -3906,15 +3895,6 @@ function openRoulette() {
   playSound(betSfx);
   render();
 }
-function placeRouletteBet() {
-  if (UIState.state !== "roulette") return;
-  const stake = spendStake();
-  if (stake === 0) return;
-  const t = rouTypes[rouTypeIndex];
-  rouBets.push({ type: t, pick: rouPick, stake: stake });
-  playSound(betSfx);
-  render();
-}
 function cycleRouletteType() {
   if (UIState.state !== "roulette") return;
   rouTypeIndex = (rouTypeIndex + 1) % rouTypes.length;
@@ -3950,7 +3930,7 @@ function rouWins(n, t, pick) {
 function spinRoulette() {
   if (UIState.state !== "roulette") return;
   if (rouBets.length === 0) {
-    const stake = spendStake(true, false);
+    const stake = spendStake(true);
     if (stake === 0) return;
     rouBets.push({ type: rouTypes[rouTypeIndex], pick: rouPick, stake: stake });
   } else {
@@ -4018,10 +3998,8 @@ function finishRoulette() { // NOSONAR
   }
   PlayerState.lastStake = totalBet;
   const net = totalWin - totalBet;
-  if (totalWin > totalBet) CareerStats.handsWon++;
-  else CareerStats.handsLost++;
   if (totalWin > 0) {
-    recordPayout(totalWin, totalBet);
+    if (totalWin > SessionStats.biggestPayout) SessionStats.biggestPayout = totalWin;
     PlayerState.bank += totalWin;
     feedJackpotByWin(totalWin, maxMult >= 36);
   }
@@ -4030,10 +4008,11 @@ function finishRoulette() { // NOSONAR
     PlayerState.heat += maxMult >= 36 ? 2 : 1; clampHeat();
     rouMsg = "WIN " + fmt(net);
     playSound(maxMult >= 36 ? bigWinSfx : winSfx, maxMult >= 36 ? 1200 : 900);
-  } else if (net === 0 && totalBet > 0) {
+  } else if (net === 0) {
     rouMsg = "PUSH 0";
     playSound(tickSfx);
   } else {
+    CareerStats.handsLost++;
     PlayerState.heat -= 1; clampHeat();
     rouMsg = "LOST " + fmt(Math.abs(net));
     playSound(loseSfx, 1200);
@@ -4072,7 +4051,7 @@ function rouletteAutoSpinCheck() {
            return;
          }
          PlayerState.bank -= totalBet;
-         feedJackpotByBet("roulette", totalBet, false);
+         feedJackpotByBet("roulette", totalBet);
          PlayerState.lastStake = totalBet;
          rouBets = [...lastRouBets];
          startRouletteSpin();
@@ -4612,7 +4591,7 @@ const InputStateHandlers = {
       }
     },
     l: () => {
-      const stake = spendStake(false, false);
+      const stake = spendStake(false);
       if (stake > 0) {
         rouBets.push({ type: rouTypes[rouTypeIndex], pick: rouPick, stake: stake });
         playSound(tickSfx);
